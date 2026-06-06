@@ -150,6 +150,10 @@ function genericPrint(path, options, print) {
         quote,
       ];
     }
+    case "angularAttributeComment":
+      return replaceEndOfLine(
+        options.originalText.slice(locStart(node), locEnd(node)),
+      );
     case "frontMatter": // Handled in core
     case "cdata": // Transformed into `text`
     default:

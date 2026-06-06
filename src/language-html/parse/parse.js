@@ -223,6 +223,7 @@ function parse(text, parser, parseOptions, options = {}) {
     rawAst,
     htmlFrontMatter,
     actualParseOptions,
+    text,
     (subContent, startSpan) =>
       parseSubHtml(
         parser,

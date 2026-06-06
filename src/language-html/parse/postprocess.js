@@ -35,8 +35,36 @@ class Visitor extends RecursiveVisitor {
   }
 }
 
-function postprocess(rawAst, frontMatter, parseOptions, parseSubHtml) {
+class AngularAttributeCommentVisitor extends RecursiveVisitor {
+  constructor(originalText) {
+    super();
+    this.originalText = originalText;
+  }
+
+  visitElement(element, context) {
+    const comments = getAngularAttributeComments(element, this.originalText);
+    if (comments.length > 0) {
+      element.attrs = [...element.attrs, ...comments].sort(
+        (a, b) => a.sourceSpan.start.offset - b.sourceSpan.start.offset,
+      );
+    }
+
+    visitAll(this, element.children, context);
+  }
+}
+
+function postprocess(
+  rawAst,
+  frontMatter,
+  parseOptions,
+  originalText,
+  parseSubHtml,
+) {
   visitAll(new Visitor(), rawAst.children, { parseOptions });
+
+  if (parseOptions.name === "angular") {
+    restoreAngularAttributeComments(rawAst, originalText);
+  }
 
   if (frontMatter) {
     rawAst.children.unshift(frontMatter);
@@ -61,6 +89,77 @@ function postprocess(rawAst, frontMatter, parseOptions, parseSubHtml) {
   });
 
   return ast;
+}
+
+function restoreAngularAttributeComments(ast, originalText) {
+  visitAll(new AngularAttributeCommentVisitor(originalText), ast.children);
+}
+
+function getAngularAttributeComments(element, originalText) {
+  if (!element.startSourceSpan) {
+    return [];
+  }
+
+  const startOffset = element.startSourceSpan.start.offset;
+  const endOffset = element.startSourceSpan.end.offset;
+  const text = originalText.slice(startOffset, endOffset);
+  const attributeRanges = element.attrs.map((attribute) => ({
+    start: attribute.sourceSpan.start.offset - startOffset,
+    end: attribute.sourceSpan.end.offset - startOffset,
+  }));
+  const comments = [];
+  let quote;
+
+  for (let index = 0; index < text.length; index++) {
+    const attributeRange = attributeRanges.find(
+      ({ start, end }) => index >= start && index < end,
+    );
+    if (attributeRange) {
+      index = attributeRange.end - 1;
+      continue;
+    }
+
+    const character = text[index];
+
+    if (quote) {
+      if (character === quote) {
+        quote = undefined;
+      }
+      continue;
+    }
+
+    if (character === '"' || character === "'") {
+      quote = character;
+      continue;
+    }
+
+    if (text.startsWith("//", index)) {
+      const end = text.slice(index).search(/\r?\n|$/);
+      const endIndex = index + (end === -1 ? text.length - index : end);
+      comments.push(createAngularAttributeComment(element, index, endIndex));
+      index = endIndex - 1;
+      continue;
+    }
+
+    if (text.startsWith("/*", index)) {
+      const commentEnd = text.indexOf("*/", index + 2);
+      const endIndex = commentEnd === -1 ? text.length : commentEnd + 2;
+      comments.push(createAngularAttributeComment(element, index, endIndex));
+      index = endIndex - 1;
+    }
+  }
+
+  return comments;
+
+  function createAngularAttributeComment(element, start, end) {
+    return {
+      kind: "angularAttributeComment",
+      sourceSpan: new ParseSourceSpan(
+        element.startSourceSpan.start.moveBy(start),
+        element.startSourceSpan.start.moveBy(end),
+      ),
+    };
+  }
 }
 
 // `@else    if`
